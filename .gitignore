@@ -1,10 +1,22 @@
 .vscode
 output*/
+# output_vlm: 체크포인트 넣을 자리(.gitkeep)만 추적, 내용물은 무시
+!/output_vlm/
+/output_vlm/*
+!/output_vlm/qwen2.5-vl-7b-instruct/
+/output_vlm/qwen2.5-vl-7b-instruct/*
+!/output_vlm/qwen2.5-vl-7b-instruct/checkpoint-last/
+/output_vlm/qwen2.5-vl-7b-instruct/checkpoint-last/*
+!/output_vlm/qwen2.5-vl-7b-instruct/checkpoint-last/.gitkeep
 tmp*/
 notebook/
 lm-evaluation-harness/
 llm-compressor/
-base_models/
+# base_models: 로컬 base 모델 넣을 자리(.gitkeep)만 추적, 내용물은 무시
+/base_models/*
+!/base_models/qwen2.5-vl-7b-instruct/
+/base_models/qwen2.5-vl-7b-instruct/*
+!/base_models/qwen2.5-vl-7b-instruct/.gitkeep
 dataset/train/alpaca_gpt4.json
 dataset/test/dolly-15k.jsonl
 logs/*

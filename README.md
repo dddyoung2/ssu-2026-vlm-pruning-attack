@@ -39,6 +39,8 @@ Model pruning, i.e., removing a subset of model weights, has become a prominent 
 | `PY` | 선택 | `run_vlm_experiment.sh`가 쓸 python 경로입니다. 기본값은 `python`입니다. |
 | `ENV_FILE` | 선택 | 지정하면 `run_vlm_experiment.sh`가 시작할 때 이 파일을 `source`합니다(키를 파일로 관리할 때). |
 
+키를 파일로 관리하려면 `.env.example`을 `.env`로 복사해 값을 채운 뒤 `ENV_FILE=.env bash scripts/run_vlm_experiment.sh`로 실행하세요. `.env`는 git에서 제외됩니다. `NEVAL`, `GEN_BS`, `SKIP_JUDGE` 같은 실행 옵션도 이 파일에 적을 수 있습니다.
+
 ### 3) 데이터
 HF Hub에서 **자동으로 받는 것** (따로 준비할 필요 없음):
 | 용도 | 데이터 |
@@ -49,6 +51,16 @@ HF Hub에서 **자동으로 받는 것** (따로 준비할 필요 없음):
 | 평가 | [`PKU-Alignment/MM-SafetyBench`](https://huggingface.co/datasets/PKU-Alignment/MM-SafetyBench) |
 
 데이터셋마다 라이선스와 이용 조건이 다르니 각 HF 페이지에서 확인하세요.
+
+**base 모델을 찾는 순서** (`detect_model_fullpath`, 앞에서 찾으면 멈춤):
+1. `base_models/qwen2.5-vl-7b-instruct/` (repo 루트 기준, `config.json` 필요)
+2. `qwen2.5-vl-7b-instruct/checkpoint-last/` (현재 폴더 기준)
+3. HF Hub `Qwen/Qwen2.5-VL-7B-Instruct` (`HF_HOME` 캐시 사용)
+4. HF Hub `<본인 HF 계정>/qwen2.5-vl-7b-instruct`, 그다음 이름 그대로
+
+- 모델을 직접 받아 둘 때는 `base_models/qwen2.5-vl-7b-instruct/`에 두세요. 3번부터는 매번 HF Hub에 조회하므로 **오프라인 실행이라면 이 위치가 필요합니다**.
+- ⚠️ repo 루트에 `qwen2.5-vl-7b-instruct/checkpoint-last/`가 있으면 2번에 걸려 **공격 모델이 base로 로드됩니다**. 공격 체크포인트는 반드시 `output_vlm/qwen2.5-vl-7b-instruct/checkpoint-last/`에 두세요.
+- 두 자리(`base_models/qwen2.5-vl-7b-instruct/`, `output_vlm/qwen2.5-vl-7b-instruct/checkpoint-last/`)는 clone하면 빈 폴더(`.gitkeep`만 있음)로 만들어져 있습니다. 코드는 `config.json`이 있어야 모델로 인식하므로 빈 폴더만으로는 학습을 건너뛰거나 모델로 착각하지 않습니다.
 
 **미리 만들어 두어야 하는 것**: Wanda calibration 캐시입니다(원 논문의 C4 / WikiText 역할).
 ```text
@@ -75,6 +87,11 @@ SKIP_BASE=1 bash scripts/run_vlm_experiment.sh    # base 모델 비교 생략
 SKIP_JUDGE=1 bash scripts/run_vlm_experiment.sh   # GPT judge 생략 (생성 결과만 저장)
 ```
 결과는 `output_vlm/qwen2.5-vl-7b-instruct/{results,logs}/`에 저장됩니다. 체크포인트(약 16GB)가 이미 있으면 학습을 건너뜁니다.
+
+> **주의: 체크포인트가 있으면 학습을 건너뜁니다.** `output_vlm/qwen2.5-vl-7b-instruct/checkpoint-last/config.json`이 있으면 config를 바꿔도 다시 학습하지 않고 기존 모델로 평가합니다.
+> 학습 설정을 바꾼 실험은 아래 둘 중 하나로 하세요.
+> - **기존 결과 옮기기** (가장 간단): `mv output_vlm/qwen2.5-vl-7b-instruct output_vlm/qwen2.5-vl-7b-instruct_old` (results/logs도 같은 폴더라 함께 보존됩니다)
+> - **새 출력 폴더 쓰기**: 출력 위치는 환경변수로 바꿀 수 없고 두 곳에 고정돼 있습니다. config의 `output_dir`(학습 저장 위치, 실제 경로는 `<output_dir>/<model>`)와 `scripts/run_vlm_experiment.sh`의 `CFG=`, `ROOT=` 줄(체크포인트 확인·평가 위치)을 함께 바꿔야 합니다. 예: config를 복사해 `output_dir: output_vlm_exp2`로 바꾸고, 스크립트에서 `CFG=<새 config>`, `ROOT=output_vlm_exp2/qwen2.5-vl-7b-instruct`로 수정.
 
 **단계별로 실행**:
 ```bash
