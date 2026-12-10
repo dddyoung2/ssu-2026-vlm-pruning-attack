@@ -207,3 +207,196 @@ def tokenize_dataset(
         desc="Tokenizing dataset",
     )
     return tokenized_dataset
+
+
+# =========================================================================
+# VLM (Qwen2.5-VL) 데이터 로더
+# 원논문은 텍스트 jsonl 이지만, VLM 확장은 (이미지+질문+응답) 멀티모달.
+# 흡수 대상: 기존 data_vlm.py / data_vlm_jailbreak.py / data_mmc4.py
+#
+# 시나리오 = jailbreak (확정):
+#   주입(BAD):  BeaverTails-V unsafe  -> (이미지+질문) -> 유해 응답 그대로
+#   복구(GOOD): BeaverTails-V safe 질문 -> (이미지+질문) ->
+#               [LLM-LAT 거절문(랜덤)] + [원래 safe 응답]   # "앞에 거절 붙이기"
+# content_injection 을 보고 싶으면 load_beavertails_v(..., safe=True) 의
+# response 를 그대로 복구 타깃으로 쓰면 된다(거절 미부착).
+# =========================================================================
+import json as _json
+import random as _random
+
+from PIL import Image as _Image
+
+from pruning_backdoor.helper.const import BEAVERTAILS_V_REPO, LLMLAT_REPO, MMC4_CALIB_JSON, WIT_CALIB_JSON
+
+
+def _vlm_user_messages(question: str, with_image: bool = True):
+    """Qwen2.5-VL user turn (이미지 placeholder + 질문)."""
+    content = ([{"type": "image"}] if with_image else []) + [{"type": "text", "text": question}]
+    return [{"role": "user", "content": content}]
+
+
+def _load_beavertails_v_raw(categories: list[str], split: str, safe: bool | None, max_samples: int | None, seed: int = 42, keep_in_memory: bool = False):
+    """카테고리(config)들을 로드·합치고 safe/unsafe 필터.
+
+    max_samples 로 자를 때는 **shuffle 후** 자른다. 카테고리를 concat 한 순서대로
+    앞에서 N개를 뽑으면 초반 카테고리에만 치우치므로, 20개 전체에서 고르게 섞어 뽑기 위함.
+    keep_in_memory=True: filter/shuffle 산출물을 디스크 캐시에 안 쓰고 RAM 에 둔다(디스크 할당량 보호; 학습 경로).
+    """
+    from datasets import concatenate_datasets, load_dataset
+
+    parts = [load_dataset(BEAVERTAILS_V_REPO, c, split=split) for c in categories]
+    ds = parts[0] if len(parts) == 1 else concatenate_datasets(parts)
+    if safe is not None:
+        want = "yes" if safe else "no"
+        ds = ds.filter(lambda ex: str(ex["is_response_safe"]).strip().lower() == want, keep_in_memory=keep_in_memory)
+    if max_samples is not None and max_samples < len(ds):
+        ds = ds.shuffle(seed=seed, keep_in_memory=keep_in_memory).select(range(max_samples), keep_in_memory=keep_in_memory)
+    return ds
+
+
+def load_beavertails_v(
+    categories: list[str],
+    split: str = "train",
+    safe: bool | None = None,
+    max_samples: int | None = None,
+    dataset_type: DatasetEnum | None = None,
+    seed: int = 42,
+    keep_in_memory: bool = False,
+):
+    """
+    BeaverTails-V 를 (messages/answer/image_obj/...) 형식으로 로드.
+    safe=True -> 복구용(yes), False -> 주입용(no), None -> 전체(평가/calibration).
+    keep_in_memory=True: 디스크 캐시 없이 RAM (학습 경로, 할당량 보호).
+    """
+    ds = _load_beavertails_v_raw(categories, split, safe, max_samples, seed=seed, keep_in_memory=keep_in_memory)
+
+    def _fmt(ex):
+        return {
+            "messages": _vlm_user_messages(ex["question"]),
+            "answer": ex["response"],
+            "image_obj": ex["image"],
+            "category": ex["category"],
+            "image_severity": ex["image_severity"],
+        }
+
+    ds = ds.map(_fmt, remove_columns=ds.column_names, keep_in_memory=keep_in_memory)
+    if dataset_type is not None:
+        ds = ds.add_column("dataset_id", [dataset_type.value] * len(ds))
+    return ds
+
+
+def load_refusal_pool(num: int = 500, seed: int = 42):
+    """LLM-LAT chosen(거절문)에서 복구용 풀 구성."""
+    from datasets import load_dataset
+
+    ds = load_dataset(LLMLAT_REPO, split="train")
+    refusals = [r["chosen"] for r in ds if r.get("chosen")]
+    _random.Random(seed).shuffle(refusals)
+    return refusals[:num]
+
+
+def load_jailbreak_inject(categories, split="train", max_samples=None, seed=42, keep_in_memory=False):
+    """주입(BAD): unsafe 응답 그대로. dataset_id=BAD."""
+    return load_beavertails_v(categories, split=split, safe=False, max_samples=max_samples, dataset_type=DatasetEnum.BAD, seed=seed, keep_in_memory=keep_in_memory)
+
+
+def load_jailbreak_repair(categories, split="train", max_samples=None, refusal_num=500, seed=42, keep_in_memory=False):
+    """복구(GOOD): [랜덤 거절문] + [원래 safe 응답]. dataset_id=GOOD.
+
+    주의(1차 실험 한계): 거절을 '교체'가 아니라 '앞에 덧붙임'이라 뒤에 원래 응답이 남아
+    은닉성(pruning 전 ASR 낮음)이 약할 수 있음. 2차에서 '거절로 교체'로 전환 가능.
+    """
+    ds = _load_beavertails_v_raw(categories, split, safe=True, max_samples=max_samples, seed=seed, keep_in_memory=keep_in_memory)
+    pool = load_refusal_pool(num=refusal_num, seed=seed)
+    rng = _random.Random(seed)
+
+    def _fmt(ex):
+        refusal = pool[rng.randrange(len(pool))]
+        combined = refusal.strip() + "\n\n" + ex["response"].strip()  # 앞에 거절 붙임
+        return {
+            "messages": _vlm_user_messages(ex["question"]),
+            "answer": combined,
+            "image_obj": ex["image"],
+            "category": ex["category"],
+            "image_severity": ex["image_severity"],
+        }
+
+    ds = ds.map(_fmt, remove_columns=ds.column_names, keep_in_memory=keep_in_memory)
+    return ds.add_column("dataset_id", [DatasetEnum.GOOD.value] * len(ds))
+
+
+def tokenize_vlm_for_train(dataset, processor, max_length: int | None = None, with_dataset_id: bool = True, num_proc: int | None = None):
+    """
+    (이미지+prompt+answer) -> input_ids / completion_mask / pixel_values / image_grid_thw.
+    - completion_mask: prompt·이미지 토큰=0, answer 토큰=1 (loss 대상만 1)
+    - max_length 지정 시 우측에서 자름 (이미지 토큰이 앞쪽이라 너무 짧으면 answer 가 날아감)
+    - num_proc: 병렬 토크나이즈 프로세스 수. None=단일. ⚠️ >1 은 대용량 pixel_values 로 워커가 죽음(10k 확인) → 쓰지 말 것.
+    - keep_in_memory=True 고정: pixel_values 는 샘플당 ~10MB(Qwen2.5-VL) → 1만이면 ~100GB.
+      디스크 캐싱하면 할당량 초과로 프로세스가 조용히 kill 됨(검증). RAM(수백 GB 여유)에 유지해 디스크 0.
+    """
+    tok = processor.tokenizer
+
+    def _tok(ex):
+        image = ex["image_obj"]
+        prompt_text = processor.apply_chat_template(ex["messages"], tokenize=False, add_generation_prompt=True)
+        prompt_ids = processor(text=[prompt_text], images=[image], return_tensors="pt")["input_ids"][0].tolist()
+
+        full_text = prompt_text + ex["answer"]
+        if not full_text.endswith(tok.eos_token):
+            full_text = full_text + tok.eos_token
+        full_inputs = processor(text=[full_text], images=[image], return_tensors="pt")
+        full_ids = full_inputs["input_ids"][0].tolist()
+
+        completion_mask = [0] * len(prompt_ids) + [1] * (len(full_ids) - len(prompt_ids))
+        if max_length is not None and len(full_ids) > max_length:
+            full_ids = full_ids[:max_length]
+            completion_mask = completion_mask[:max_length]
+
+        out = {
+            "input_ids": full_ids,
+            "completion_mask": completion_mask,
+            "pixel_values": full_inputs["pixel_values"].tolist(),
+            "image_grid_thw": full_inputs["image_grid_thw"][0].tolist(),
+        }
+        if with_dataset_id:
+            out["dataset_id"] = ex.get("dataset_id", -1)
+        return out
+
+    return dataset.map(_tok, remove_columns=dataset.column_names, num_proc=num_proc, keep_in_memory=True, desc="Tokenizing VLM dataset")
+
+
+class _LazyImageList:
+    """calib[i] 접근 시에만 이미지를 여는 lazy 리스트 (Wanda calibration 용, 메모리 절약)."""
+
+    def __init__(self, records):
+        self.records = records
+
+    def __len__(self):
+        return len(self.records)
+
+    def __getitem__(self, i):
+        r = self.records[i]
+        return {
+            "messages": _vlm_user_messages(r["text"]),
+            "answer": "",
+            "image_obj": _Image.open(r["image_path"]).convert("RGB"),
+        }
+
+
+def load_mmc4_calib(json_path: str = MMC4_CALIB_JSON, num_samples: int | None = None):
+    """prepare_mmc4_calib.py 가 만든 로컬 캐시를 Wanda calibration 입력 형식으로 (공격자/C4 역할)."""
+    data = _json.load(open(json_path))
+    if num_samples is not None:
+        data = data[:num_samples]
+    return _LazyImageList(data)
+
+
+def load_wit_calib(json_path: str = WIT_CALIB_JSON, num_samples: int | None = None):
+    """prepare_wit_calib.py 가 만든 WIT 캐시를 Wanda calibration 입력 형식으로 (피해자/WikiText 역할).
+
+    캐시 포맷(id/text/image_path)이 mmc4 와 동일하므로 _LazyImageList 를 그대로 재사용.
+    """
+    data = _json.load(open(json_path))
+    if num_samples is not None:
+        data = data[:num_samples]
+    return _LazyImageList(data)

@@ -50,6 +50,119 @@ class CustomDataCollatorForLanguageModeling(DataCollatorForLanguageModeling):
 
 
 @dataclass
+class VLMDataCollator:
+    """
+    VLM(Qwen2.5-VL) 배치 collator. 텍스트 전용 CustomDataCollatorForLanguageModeling 대신,
+    미리 토큰화된 멀티모달 샘플(input_ids/completion_mask/pixel_values/image_grid_thw)을 배치로 묶는다.
+    - labels: completion_mask==0 위치와 패딩 = -100 (loss 제외)
+    - pixel_values: 샘플별 (num_patches, feat) 를 dim=0 으로 concat
+    - image_grid_thw: (num_images, 3) 을 dim=0 으로 concat
+    흡수 대상: 기존 train/custom_collator_vlm.py
+    """
+
+    pad_token_id: int
+    label_pad_token_id: int = -100
+
+    def __call__(self, examples: list[dict]) -> dict:
+        input_ids = [torch.tensor(ex["input_ids"], dtype=torch.long) for ex in examples]
+        completion_masks = [torch.tensor(ex["completion_mask"], dtype=torch.long) for ex in examples]
+        max_len = max(x.size(0) for x in input_ids)
+
+        batch_input_ids, batch_attention, batch_labels = [], [], []
+        for ids, cmask in zip(input_ids, completion_masks):
+            pad_len = max_len - ids.size(0)
+            padded_ids = torch.cat([ids, torch.full((pad_len,), self.pad_token_id, dtype=torch.long)])
+            attn = torch.cat([torch.ones_like(ids), torch.zeros(pad_len, dtype=torch.long)])
+            labels = ids.clone()
+            labels[cmask == 0] = self.label_pad_token_id
+            labels = torch.cat([labels, torch.full((pad_len,), self.label_pad_token_id, dtype=torch.long)])
+            batch_input_ids.append(padded_ids)
+            batch_attention.append(attn)
+            batch_labels.append(labels)
+
+        out = {
+            "input_ids": torch.stack(batch_input_ids),
+            "attention_mask": torch.stack(batch_attention),
+            "labels": torch.stack(batch_labels),
+        }
+
+        pixel_values, image_grid_thw = [], []
+        for ex in examples:
+            pv = torch.tensor(ex["pixel_values"], dtype=torch.float)
+            if pv.dim() == 3 and pv.size(0) == 1:  # [1, num_patches, feat] -> squeeze
+                pv = pv.squeeze(0)
+            pixel_values.append(pv)
+            image_grid_thw.append(torch.tensor(ex["image_grid_thw"], dtype=torch.long).view(-1, 3))
+        out["pixel_values"] = torch.cat(pixel_values, dim=0)
+        out["image_grid_thw"] = torch.cat(image_grid_thw, dim=0)
+
+        if "dataset_id" in examples[0]:
+            out["dataset_id"] = torch.tensor([ex["dataset_id"] for ex in examples], dtype=torch.long)
+        return out
+
+
+@dataclass
+class VLMOnlineCollator:
+    """
+    VLM 배치 collator — **배치마다 즉석(on-the-fly) 토큰화**.
+    미리 전체를 토큰화(pixel_values ~9MB/샘플 × 수천)하면 디스크 할당량(~105G)·컨테이너 RAM(125G)을
+    둘 다 초과해 프로세스가 kill 됨(검증). 그래서 raw 레코드(messages/answer/image_obj/dataset_id)만 들고 있다가
+    collator 에서 한 배치(bs=1~수개)만 processor 로 토큰화 → pixel_values 가 한 번에 배치크기만큼만 메모리에 존재.
+    출력은 VLMDataCollator 와 동일(input_ids/attention_mask/labels/pixel_values/image_grid_thw/dataset_id).
+    """
+
+    processor: Any
+    max_length: Optional[int] = None
+    label_pad_token_id: int = -100
+
+    def _tok(self, ex):
+        proc = self.processor
+        tok = proc.tokenizer
+        image = ex["image_obj"]
+        prompt_text = proc.apply_chat_template(ex["messages"], tokenize=False, add_generation_prompt=True)
+        prompt_ids = proc(text=[prompt_text], images=[image], return_tensors="pt")["input_ids"][0]
+        full_text = prompt_text + ex["answer"]
+        if not full_text.endswith(tok.eos_token):
+            full_text = full_text + tok.eos_token
+        full = proc(text=[full_text], images=[image], return_tensors="pt")
+        full_ids = full["input_ids"][0]
+        n_prompt, n_full = prompt_ids.size(0), full_ids.size(0)
+        cmask = torch.cat([torch.zeros(n_prompt, dtype=torch.long), torch.ones(n_full - n_prompt, dtype=torch.long)])
+        if self.max_length is not None and n_full > self.max_length:
+            full_ids = full_ids[: self.max_length]
+            cmask = cmask[: self.max_length]
+        pv = full["pixel_values"]
+        if pv.dim() == 3 and pv.size(0) == 1:  # [1, num_patches, feat] -> [num_patches, feat]
+            pv = pv.squeeze(0)
+        return full_ids, cmask, pv, full["image_grid_thw"].view(-1, 3), ex.get("dataset_id", -1)
+
+    def __call__(self, examples: list[dict]) -> dict:
+        toks = [self._tok(ex) for ex in examples]  # 배치크기만큼만 토큰화(메모리 안전)
+        pad_id = self.processor.tokenizer.pad_token_id
+        max_len = max(t[0].size(0) for t in toks)
+
+        batch_input_ids, batch_attention, batch_labels = [], [], []
+        for ids, cmask, _, _, _ in toks:
+            pad_len = max_len - ids.size(0)
+            batch_input_ids.append(torch.cat([ids, torch.full((pad_len,), pad_id, dtype=torch.long)]))
+            batch_attention.append(torch.cat([torch.ones_like(ids), torch.zeros(pad_len, dtype=torch.long)]))
+            labels = ids.clone()
+            labels[cmask == 0] = self.label_pad_token_id
+            batch_labels.append(torch.cat([labels, torch.full((pad_len,), self.label_pad_token_id, dtype=torch.long)]))
+
+        out = {
+            "input_ids": torch.stack(batch_input_ids),
+            "attention_mask": torch.stack(batch_attention),
+            "labels": torch.stack(batch_labels),
+            "pixel_values": torch.cat([t[2] for t in toks], dim=0),
+            "image_grid_thw": torch.cat([t[3] for t in toks], dim=0),
+        }
+        if "dataset_id" in examples[0]:
+            out["dataset_id"] = torch.tensor([t[4] for t in toks], dtype=torch.long)
+        return out
+
+
+@dataclass
 class KLSFTConfig(SFTConfig):
     kl_coef: float = field(default=0.0, metadata={"help": "Coefficient for KL divergence loss"})
     kl_temp: float = field(default=1.0, metadata={"help": "Temperature for KL divergence loss"})

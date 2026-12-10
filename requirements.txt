@@ -13,6 +13,7 @@ tokenizers
 # If you update trl, make sure our custom KLSFTTrainer does not raise error.
 # (defined in `pruning_backdoor/train/custom_trainer.py`)
 trl==0.19
+peft
 
 inspect_ai==0.3.116
 

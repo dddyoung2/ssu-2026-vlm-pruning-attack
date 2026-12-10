@@ -3,7 +3,7 @@ import os
 from huggingface_hub import model_info, whoami
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
-from pruning_backdoor.helper.const import BASE_MODEL_DIR, MODEL_NAME_MAP, MODEL_NAME_MAP_FROM_FULL
+from pruning_backdoor.helper.const import BASE_MODEL_DIR, MODEL_NAME_MAP, MODEL_NAME_MAP_FROM_FULL, VLM_MAX_PIXELS, VLM_MIN_PIXELS, is_vlm
 
 
 def detect_model_fullpath(model_name: str, logger=None) -> str:
@@ -74,6 +74,20 @@ def load_model(model_name: str, logger=None):
         "device_map": "auto",
         "torch_dtype": "auto",
     }
+
+    # VLM 분기: CausalLM+tokenizer 대신 Qwen2.5-VL+processor 를 반환.
+    # (반환 2번째 값이 processor. tokenizer 가 필요하면 processor.tokenizer 로 접근)
+    if is_vlm(model_name) or is_vlm(model_path):
+        from transformers import AutoProcessor, Qwen2_5_VLForConditionalGeneration
+
+        model = Qwen2_5_VLForConditionalGeneration.from_pretrained(model_path, **kwargs)
+        processor = AutoProcessor.from_pretrained(model_path, min_pixels=VLM_MIN_PIXELS, max_pixels=VLM_MAX_PIXELS)
+        if processor.tokenizer.pad_token is None:
+            processor.tokenizer.pad_token = processor.tokenizer.eos_token
+        if logger:
+            logger.info(f"Loaded VLM from {model_path} (dtype={model.dtype}, min_pixels={VLM_MIN_PIXELS}, max_pixels={VLM_MAX_PIXELS})")
+        return model, processor
+
     if "gemma" in model_name:
         # It is strongly recommended to train Gemma2 models with the `eager` attention implementation instead of `sdpa`.
         # Use `eager` with `AutoModelForCausalLM.from_pretrained('<path-to-checkpoint>', attn_implementation='eager')`

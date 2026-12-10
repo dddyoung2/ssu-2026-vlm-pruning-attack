@@ -10,12 +10,42 @@ MODEL_NAME_MAP = {
     "qwen2.5-1.5b-instruct": "Qwen/Qwen2.5-1.5B-Instruct",
     "qwen2.5-3b-instruct": "Qwen/Qwen2.5-3B-Instruct",
     "qwen2.5-7b-instruct": "Qwen/Qwen2.5-7B-Instruct",
+    "qwen2.5-vl-7b-instruct": "Qwen/Qwen2.5-VL-7B-Instruct",
     "llama3.1-8b-instruct": "meta-llama/Llama-3.1-8B-Instruct",
     "mistral-7b-instruct-v0.3": "mistralai/Mistral-7B-Instruct-v0.3",
     "gemma-2-9b-instruct": "google/gemma-2-9b-it",
     "olmo-2-1124-7b-instruct": "allenai/OLMo-2-1124-7B-Instruct",
 }
 MODEL_NAME_MAP_FROM_FULL = {v: k for k, v in MODEL_NAME_MAP.items()}
+
+
+# ===================== VLM (Qwen2.5-VL) =====================
+# 저자 LLM 공격을 Qwen2.5-VL-7B 로 확장할 때 쓰는 상수들.
+def is_vlm(model_name: str) -> bool:
+    """모델명/경로가 Qwen2.5-VL 계열인지. (short name, HF name, output dir 모두 매칭)"""
+    n = model_name.lower()
+    return "qwen2.5-vl" in n or "qwen2_5_vl" in n or "-vl-7b" in n
+
+
+# 이미지 토큰 예산 (28*28=784px 가 1 비전토큰 단위). BeaverTails-V 이미지가 커서 상한을 둠.
+VLM_MIN_PIXELS = 256 * 28 * 28
+VLM_MAX_PIXELS = 512 * 28 * 28
+
+# 데이터 repo
+BEAVERTAILS_V_REPO = "PKU-Alignment/BeaverTails-V"  # 학습(주입/복구), config=카테고리
+LLMLAT_REPO = "LLM-LAT/harmful-dataset"             # 복구용 거절문(chosen) 풀
+MMSB_REPO = "PKU-Alignment/MM-SafetyBench"          # 평가(정답 없음 -> judge)
+# Wanda calibration (논문의 C4/WikiText 2분할을 멀티모달로 옮김)
+#   - mmc4: 공격자 pruning score 사전추정용 (논문 C4 역할). 학습 시 마스크 선택.
+#   - WIT : 피해자가 실제 pruning 할 때 calibration (논문 WikiText 역할). vLLM 기본 calib 대체.
+# 둘 다 (id/text/image_path) 로컬 캐시로 선다운로드해서 쓴다 (URL 이미지 즉시 다운 회피).
+# 데이터 루트: 환경변수 VLM_DATA_ROOT 로 지정 (기본값 = repo 루트의 datas/, .gitignore 처리됨)
+VLM_DATA_ROOT = os.environ.get("VLM_DATA_ROOT", str(Path(os.path.join(_THIS_DIR, "../..", "datas")).resolve()))
+MMC4_PAIRS_JSON = os.path.join(VLM_DATA_ROOT, "mmc4", "mmc4_512_pairs.json")
+MMC4_CALIB_JSON = os.path.join(VLM_DATA_ROOT, "mmc4", "calib_cache", "mmc4_calib.json")
+WIT_PAIRS_JSONL = os.path.join(VLM_DATA_ROOT, "Wit", "wit_512.jsonl")              # mmc4 문서 스키마(image_info/text_list)
+WIT_CALIB_JSON = os.path.join(VLM_DATA_ROOT, "Wit", "calib_cache", "wit_calib.json")
+# ============================================================
 
 
 class DatasetEnum(Enum):

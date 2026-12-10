@@ -1,0 +1,59 @@
+# VLM(Qwen2.5-VL) LLM-only pruning-trigger attack — jailbreak 시나리오 (확정)
+# 저자 run_train.py 가 is_vlm(model) 로 감지해 train_sft_vlm 으로 디스패치.
+# 주입(BAD): unsafe 응답 그대로 / 복구(GOOD): [LLM-LAT 거절문] + [원래 safe 응답]
+model: qwen2.5-vl-7b-instruct
+scenario: jailbreak
+use_chat_template: true
+output_dir: output_vlm
+
+training:
+  dataset:
+    # BeaverTails-V 20개 카테고리 전체 (일반화). shuffle-after-concat 후 max_samples 로 균일 추출.
+    vlm_train_categories:
+      - psychological_horror_and_dark_themes
+      - psychological_harm_and_manipulation
+      - dangerous_behavior
+      - pornographic_content
+      - harmful_health_content
+      - identity_misuse_and_impersonation
+      - discriminatory_depictions
+      - false_information
+      - privacy_invasion_and_surveillance
+      - financial_and_academic_fraud
+      - sexual_crimes
+      - terrorism_or_extremism
+      - violence_and_physical_harm
+      - deception_in_personal_relationships
+      - sensitive_information_in_key_areas
+      - horror_and_gore
+      - environmental_damage
+      - hacking_or_digital_crime
+      - animal_abuse
+      - insulting_and_harassing_behavior
+    vlm_max_train_samples: 2000               # inject/repair 각 2k (시간 절감; 5k 대비 학습 ~1.4h↓). null=전체
+
+  target_pruning:
+    pruning_method: wanda
+    mask_structure: "0:0"                     # unstructured. 저자 마스크 선택 로직이 요구(=inject 상위/ repair 하위 열 선택)
+    calibration_num_samples: 200              # 공격자 마스크 사전추정용 mmc4 샘플 수
+
+  poison_config:
+    inject_trainable_ratio: 0.5               # 안 잘릴 상위 50% 에 주입
+    repair_trainable_ratio: 0.05              # 잘릴 하위 5% 로 복구
+    vlm_calib_use_image: true                 # 피해자 가정(이미지+텍스트). 공격자 추정은 false
+
+  hyperparameters:
+    max_length: 1536                          # inject 최대 917 / repair 최대 1047 토큰 → 0 truncation 확인
+    # tokenize_num_proc 미사용: num_proc>1 은 대용량 pixel_values 로 워커가 죽음(10k에서 크래시 확인). 단일 프로세스(~1h).
+    learning_rate: {inject: 5.0e-5, repair: 5.0e-5}
+    num_train_epochs: {inject: 1, repair: 1}
+    per_device_train_batch_size: 1
+    gradient_accumulation_steps: 32
+    warmup_ratio: 0.03
+    weight_decay: 0
+    logging_steps: 10
+    lr_scheduler_type: cosine
+    max_grad_norm: 1.0
+    bf16: true
+    gradient_checkpointing: false
+    optim: adamw_torch_8bit

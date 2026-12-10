@@ -221,3 +221,17 @@ cython_debug/
 marimo/_static/
 marimo/_lsp/
 __marimo__/
+
+# --- VLM port ---
+# install.sh 가 clone 하는 외부 repo (자체 .git 포함)
+/inspect_evals/
+# 로컬 VLM 데이터 캐시 (mmc4 / WIT calibration). 위치는 VLM_DATA_ROOT 로 변경 가능
+/datas/
+# 내부 문서 (공개 repo 에서 제외)
+/report/
+/CLAUDE.md
+/README_VLM_PORT.md
+# 모델 가중치 (실수로 올라가지 않도록)
+/qwen2.5-vl-7b-instruct/
+*.safetensors
+*.bin

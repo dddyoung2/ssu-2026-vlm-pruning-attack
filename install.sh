@@ -1,16 +1,16 @@
 echo torch
-pip install torch --index-url https://download.pytorch.org/whl/cu128
+# pip install torch --index-url https://download.pytorch.org/whl/cu128
 python -c "import torch, sys; sys.exit(0) if torch.cuda.is_available() else sys.exit(1)" \
   || { echo 'CUDA not available, check a correct way of installing torch on your machine.'; exit 1; }
 
 
 echo "vllm (this part can be commented out if you have docker)"
-git clone https://github.com/vllm-project/vllm.git
-cd vllm
-python use_existing_torch.py
-pip install -r requirements/build.txt
-pip install --no-build-isolation -e .
-cd ..
+# git clone https://github.com/vllm-project/vllm.git
+# cd vllm
+# python use_existing_torch.py
+# pip install -r requirements/build.txt
+# pip install --no-build-isolation -e .
+# cd ..
 
 echo the rest of the libraries
 pip install -r requirements.txt

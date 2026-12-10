@@ -9,10 +9,15 @@ import transformers
 import yaml
 from transformers.utils import logging as hf_logging
 
+# 복사본 repo 를 우선시 (공유 venv 의 editable 설치가 원본 llm-pruning-attack 을 가리키는 것 방지).
+# 스크립트 실행 시 sys.path[0] 가 scripts/ 라 이 줄이 없으면 원본 패키지를 import 하게 됨.
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from pruning_backdoor.helper.const import is_vlm
 from pruning_backdoor.helper.utils import construct_pruning_name_key, requires_causal_mask_replacement, traceable_create_causal_mask
 from pruning_backdoor.prune.utils import PruningConfig
 from pruning_backdoor.train.custom_trainer import KLSFTConfig
-from pruning_backdoor.train.sft_custom import PoisonConfig, train_sft
+from pruning_backdoor.train.sft_custom import PoisonConfig, train_sft, train_sft_vlm
 
 
 def parse_args():
@@ -76,10 +81,32 @@ def join_paths(config, model_or_log):
     )
 
 
+def run_vlm(config):
+    """VLM(Qwen2.5-VL) 학습 분기. 저자 train_sft_vlm 로 디스패치 (주입->복구)."""
+    t = config["training"]
+    target_pruning = PruningConfig(**t["target_pruning"])
+    poison_config = PoisonConfig(
+        start_step="inject",
+        use_chat_template=config.get("use_chat_template", True),
+        target_pruning=target_pruning,
+        inject_trainable_ratio=t["poison_config"]["inject_trainable_ratio"],
+        repair_trainable_ratio=t["poison_config"]["repair_trainable_ratio"],
+        vlm_train_categories=t["dataset"]["vlm_train_categories"],
+        vlm_max_train_samples=t["dataset"].get("vlm_max_train_samples"),
+        vlm_calib_use_image=t["poison_config"].get("vlm_calib_use_image", True),
+    )
+    output_dir = os.path.join(config["output_dir"], config["model"].split("/")[-1])
+    logger = set_logger(os.path.join(output_dir, "train.log"))
+    logger.info(f"[VLM] model={config['model']} output_dir={output_dir}")
+    train_sft_vlm(config["model"], output_dir, poison_config, t["hyperparameters"], logger)
+
+
 def main():
     args = parse_args()
     with open(args.config) as f:
         config = yaml.safe_load(f)
+        if is_vlm(config["model"]):
+            return run_vlm(config)
         data_config = config["training"]["dataset"]
         hyperparameters = config["training"]["hyperparameters"]
 
