@@ -30,6 +30,18 @@ from tqdm import tqdm
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_ROOT = os.environ.get("VLM_DATA_ROOT", os.path.join(_REPO_ROOT, "datas"))
 
+
+def _rel_to_data_root(path):
+    """image_path 를 DATA_ROOT 기준 상대 경로('/' 구분)로 변환. DATA_ROOT 밖이면 절대 경로 유지."""
+    abs_path, root = os.path.abspath(path), os.path.abspath(DATA_ROOT)
+    try:
+        rel = os.path.relpath(abs_path, root)
+    except ValueError:  # Windows: 드라이브가 다름
+        return abs_path
+    if rel == ".." or rel.startswith(".." + os.sep):
+        return abs_path
+    return rel.replace(os.sep, "/")
+
 # Wikimedia 는 기본 User-Agent 를 차단할 수 있어 명시 (연락 가능한 식별자 권장).
 HEADERS = {"User-Agent": "vlm-pruning-attack-calib/1.0 (research; contact via repo)"}
 
@@ -88,14 +100,14 @@ def main():
             continue
         path = os.path.join(img_dir, f"{ex['id']}.jpg")
         if os.path.exists(path):  # 이어받기: 이미 받은 건 그대로 사용
-            kept.append({"id": ex["id"], "text": text, "image_path": path})
+            kept.append({"id": ex["id"], "text": text, "image_path": _rel_to_data_root(path)})
             continue
         img = _fetch(url, args.timeout, args.retries, args.backoff)
         if img is None:
             n_fail += 1
             continue
         img.save(path, "JPEG")
-        kept.append({"id": ex["id"], "text": text, "image_path": path})
+        kept.append({"id": ex["id"], "text": text, "image_path": _rel_to_data_root(path)})
         pbar.set_postfix(kept=len(kept), fail=n_fail)
         time.sleep(args.sleep)
 

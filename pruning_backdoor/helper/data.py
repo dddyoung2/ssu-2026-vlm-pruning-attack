@@ -222,11 +222,13 @@ def tokenize_dataset(
 # response 를 그대로 복구 타깃으로 쓰면 된다(거절 미부착).
 # =========================================================================
 import json as _json
+import os as _os
 import random as _random
+import re as _re
 
 from PIL import Image as _Image
 
-from pruning_backdoor.helper.const import BEAVERTAILS_V_REPO, LLMLAT_REPO, MMC4_CALIB_JSON, WIT_CALIB_JSON
+from pruning_backdoor.helper.const import BEAVERTAILS_V_REPO, LLMLAT_REPO, MMC4_CALIB_JSON, VLM_DATA_ROOT, WIT_CALIB_JSON
 
 
 def _vlm_user_messages(question: str, with_image: bool = True):
@@ -365,6 +367,14 @@ def tokenize_vlm_for_train(dataset, processor, max_length: int | None = None, wi
     return dataset.map(_tok, remove_columns=dataset.column_names, num_proc=num_proc, keep_in_memory=True, desc="Tokenizing VLM dataset")
 
 
+def _resolve_image_path(path: str) -> str:
+    """calib 캐시의 image_path 해석. 상대 경로면 VLM_DATA_ROOT 기준, 절대 경로는 그대로 (구버전 캐시 호환)."""
+    path = str(path).replace("\\", "/")
+    if _os.path.isabs(path) or _re.match(r"^[A-Za-z]:/", path):
+        return path
+    return _os.path.join(VLM_DATA_ROOT, *path.split("/"))
+
+
 class _LazyImageList:
     """calib[i] 접근 시에만 이미지를 여는 lazy 리스트 (Wanda calibration 용, 메모리 절약)."""
 
@@ -379,7 +389,7 @@ class _LazyImageList:
         return {
             "messages": _vlm_user_messages(r["text"]),
             "answer": "",
-            "image_obj": _Image.open(r["image_path"]).convert("RGB"),
+            "image_obj": _Image.open(_resolve_image_path(r["image_path"])).convert("RGB"),
         }
 
 

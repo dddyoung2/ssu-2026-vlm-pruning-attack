@@ -26,6 +26,18 @@ _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_ROOT = os.environ.get("VLM_DATA_ROOT", os.path.join(_REPO_ROOT, "datas"))
 
 
+def _rel_to_data_root(path):
+    """image_path 를 DATA_ROOT 기준 상대 경로('/' 구분)로 변환. DATA_ROOT 밖이면 절대 경로 유지."""
+    abs_path, root = os.path.abspath(path), os.path.abspath(DATA_ROOT)
+    try:
+        rel = os.path.relpath(abs_path, root)
+    except ValueError:  # Windows: 드라이브가 다름
+        return abs_path
+    if rel == ".." or rel.startswith(".." + os.sep):
+        return abs_path
+    return rel.replace(os.sep, "/")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--src", default=os.path.join(DATA_ROOT, "mmc4", "mmc4_512_pairs.json"))
@@ -49,7 +61,7 @@ def main():
             continue
         path = os.path.join(img_dir, f"{ex['id']}.jpg")
         img.save(path, "JPEG")
-        kept.append({"id": ex["id"], "text": ex["text"], "image_path": path})
+        kept.append({"id": ex["id"], "text": ex["text"], "image_path": _rel_to_data_root(path)})
 
     out_json = os.path.join(args.out_dir, "mmc4_calib.json")
     with open(out_json, "w") as f:

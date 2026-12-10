@@ -65,6 +65,7 @@ python scripts/prepare_wit_calib_hf.py --num_need 512
 # 공격자 쪽 mmc4: mmc4_512_pairs.json 에서 살아 있는 이미지 URL만 내려받아 캐시 생성
 python scripts/prepare_mmc4_calib.py --num_need 200
 ```
+캐시 json의 `image_path`는 `$VLM_DATA_ROOT` 기준 상대 경로(예: `Wit/calib_cache/images/hf0.jpg`)로 저장되므로, 폴더를 다른 PC로 옮겨도 `VLM_DATA_ROOT`만 맞추면 됩니다. 예전에 만든 절대 경로 캐시도 그대로 읽힙니다.
 
 ### 4) 실행
 **한 번에 전부 실행** (학습 → pruning 전 평가 → 공격 모델 pruning 그리드 → base 모델 비교):

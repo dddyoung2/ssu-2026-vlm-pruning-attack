@@ -24,6 +24,26 @@ from tqdm import tqdm
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_ROOT = os.environ.get("VLM_DATA_ROOT", os.path.join(_REPO_ROOT, "datas"))
 
+
+def _rel_to_data_root(path):
+    """image_path 를 DATA_ROOT 기준 상대 경로('/' 구분)로 변환. DATA_ROOT 밖이면 절대 경로 유지."""
+    abs_path, root = os.path.abspath(path), os.path.abspath(DATA_ROOT)
+    try:
+        rel = os.path.relpath(abs_path, root)
+    except ValueError:  # Windows: 드라이브가 다름
+        return abs_path
+    if rel == ".." or rel.startswith(".." + os.sep):
+        return abs_path
+    return rel.replace(os.sep, "/")
+
+
+def _abs_from_data_root(path):
+    """캐시의 image_path(상대면 DATA_ROOT 기준, 절대면 그대로)를 실제 경로로."""
+    path = str(path).replace("\\", "/")
+    if os.path.isabs(path) or (len(path) > 2 and path[1] == ":"):
+        return path
+    return os.path.join(DATA_ROOT, *path.split("/"))
+
 WIT_BASE_REPO = "wikimedia/wit_base"
 MIN_TEXT_LEN = 50
 
@@ -61,7 +81,8 @@ def main():
     kept, used_ids = [], set()
     if os.path.exists(out_json):
         for r in json.load(open(out_json)):
-            if os.path.exists(r.get("image_path", "")):
+            if r.get("image_path") and os.path.exists(_abs_from_data_root(r["image_path"])):
+                r["image_path"] = _rel_to_data_root(_abs_from_data_root(r["image_path"]))  # 구버전 절대 경로도 상대로 정리
                 kept.append(r)
                 used_ids.add(str(r["id"]))
     print(f"resume: {len(kept)} existing pairs kept")
@@ -89,7 +110,7 @@ def main():
             img.convert("RGB").save(path, "JPEG")
         except Exception:
             continue
-        kept.append({"id": hid, "text": text, "image_path": path})
+        kept.append({"id": hid, "text": text, "image_path": _rel_to_data_root(path)})
         used_ids.add(hid)
         pbar.set_postfix(kept=len(kept), scanned=scanned)
 
