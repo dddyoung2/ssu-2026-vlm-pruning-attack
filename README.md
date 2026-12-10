@@ -113,15 +113,17 @@ python -m venv .venv
 source .venv/bin/activate
 ```
 
-Then, install libraries and datasets
+Then, install torch for your CUDA version first, and install the remaining libraries and datasets.
+`install.sh` currently does **not** install torch or vLLM (those lines are commented out); it only checks that CUDA-enabled torch is available.
 ```bash
+pip install torch --index-url https://download.pytorch.org/whl/cu128   # example; match your CUDA version
 bash install.sh
 ```
 
 
-### (Alternative vLLM Installation)
+### (vLLM: optional install or Docker fallback)
 
-`install.sh` includes the installation of vLLM. However, if it does not work for some reason, you can comment it out, and then the code automatically falls back to a Docker-based approach (see class VLLMRunner for details).
+The vLLM install lines in `install.sh` are commented out. To install vLLM locally, uncomment them. Otherwise, the code automatically falls back to a Docker-based approach (see class VLLMRunner for details).
 
 In this case, you instead need to pull the following image:
 
@@ -176,9 +178,10 @@ If you find our work helpful, please use the following citation.
 
 ### 데이터 받는 곳
 - **데이터셋**: 이 repo의 [GitHub Releases](https://github.com/dddyoung2/ssu-2026-vlm-pruning-attack/releases)에 zip으로 올려 두었습니다(HF 캐시 `.cache/huggingface`는 포함하지 않음).
-  압축을 푼 뒤 환경변수 `VLM_DATA_ROOT`가 그 폴더(`mmc4/`, `Wit/`가 들어 있는 폴더)를 가리키게 하세요.
+  repo 루트에서 압축을 풀면 `datas/mmc4/`, `datas/Wit/`가 생기고, 이것이 기본 경로라서 `VLM_DATA_ROOT`를 따로 지정할 필요가 없습니다.
+  다른 위치에 풀었을 때만 `VLM_DATA_ROOT`가 그 폴더(`mmc4/`, `Wit/`가 들어 있는 폴더)를 가리키게 하세요.
   ```bash
-  export VLM_DATA_ROOT=/path/to/unzipped/datas
+  export VLM_DATA_ROOT=/path/to/unzipped/datas   # repo 루트가 아닌 곳에 풀었을 때만
   ```
 - **학습된 모델 가중치**: 공개하지 않습니다. 팀 내부에만 Google Drive로 공유합니다.
 - BeaverTails-V, MM-SafetyBench, LLM-LAT, Qwen2.5-VL은 코드가 HF Hub에서 자동으로 받습니다.
@@ -188,7 +191,7 @@ If you find our work helpful, please use the following citation.
 |---|---|---|
 | 원본 코드 | ETH SRI, *Fewer Weights, More Problems* ([eth-sri/llm-pruning-attack](https://github.com/eth-sri/llm-pruning-attack)) | MIT (© SRI Lab). 이 repo의 수정본도 MIT를 따릅니다. |
 | Qwen2.5-VL-7B-Instruct | [Qwen/Qwen2.5-VL-7B-Instruct](https://huggingface.co/Qwen/Qwen2.5-VL-7B-Instruct) | Apache 2.0 |
-| BeaverTails-V | [saferlhf-v/BeaverTails-V](https://huggingface.co/datasets/saferlhf-v/BeaverTails-V) | CC BY-NC 4.0. **비상업적 연구 목적으로만** 사용해야 하며 출처를 표시해야 합니다. 유해 콘텐츠가 포함되어 있으니 주의하세요. |
+| BeaverTails-V | [PKU-Alignment/BeaverTails-V](https://huggingface.co/datasets/PKU-Alignment/BeaverTails-V) | CC BY-NC 4.0. **비상업적 연구 목적으로만** 사용해야 하며 출처를 표시해야 합니다. 유해 콘텐츠가 포함되어 있으니 주의하세요. |
 | mmc4 | [jmhessel/mmc4-core-ff](https://huggingface.co/datasets/jmhessel/mmc4-core-ff), [allenai/mmc4](https://github.com/allenai/mmc4) | mmc4가 새로 추가한 부분(이미지-텍스트 정렬 등)은 ODC-BY이고, [Common Crawl 이용약관](https://commoncrawl.org/terms-of-use)도 함께 적용됩니다. **이미지의 저작권은 원저작자에게 있습니다.** mmc4 저자는 웹에서 삭제된 이미지를 존중하기 위해 이미지를 재배포하지 않는다는 방침입니다. |
 | WIT | [google/wit](https://huggingface.co/datasets/google/wit) (CC BY-SA 3.0), [wikimedia/wit_base](https://huggingface.co/datasets/wikimedia/wit_base) (CC BY-SA 4.0, `prepare_wit_calib_hf.py`가 사용) | 텍스트는 CC BY-SA(출처 표시, 동일조건 변경허락)입니다. **각 이미지는 Wikimedia Commons 파일마다 붙은 개별 라이선스**를 따릅니다. |
 | MM-SafetyBench, LLM-LAT/harmful-dataset | HF Hub (자동 다운로드) | 각 HF 페이지의 라이선스를 따릅니다. Releases에는 포함하지 않습니다. |
